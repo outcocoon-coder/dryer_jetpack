@@ -2,42 +2,94 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2c3e50">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>드라이기 제트팩</title>
 <style>
-  body { margin: 0; overflow: hidden; background: #2c3e50; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; user-select: none; }
-  canvas { background: #ecf0f1; border: 4px solid #34495e; border-radius: 10px; box-shadow: 0 10px 20px rgba(0,0,0,0.3); }
+* { box-sizing: border-box; }
+html, body { margin:0; width:100%; height:100%; overflow:hidden; overscroll-behavior:none; }
+body { background:#2c3e50; color:#ecf0f1; font-family:system-ui,sans-serif; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+#app { height:100%; height:100dvh; display:flex; flex-direction:column; align-items:center; gap:10px; padding:10px; padding-top:max(10px,env(safe-area-inset-top)); padding-bottom:max(10px,env(safe-area-inset-bottom)); padding-left:max(10px,env(safe-area-inset-left)); padding-right:max(10px,env(safe-area-inset-right)); }
+#playArea { flex:1 1 0; min-height:0; width:100%; display:flex; align-items:center; justify-content:center; }
+#stage { position:relative; flex:none; border:4px solid #34495e; border-radius:10px; overflow:hidden; box-shadow:0 10px 20px rgba(0,0,0,.3); background:#ecf0f1; touch-action:none; -webkit-tap-highlight-color:transparent; }
+canvas { display:block; width:100%; height:100%; background:#ecf0f1; touch-action:none; }
+#overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; text-align:center; padding:8px; background:rgba(0,0,0,.6); color:white; pointer-events:none; }
+#overlay[hidden] { display:none; }
+#overlay strong { font-size:clamp(18px,4.5vw,36px); line-height:1.15; }
+#overlay span { font-size:clamp(12px,2.5vw,20px); line-height:1.35; }
+#controls { width:min(100%,800px); display:flex; align-items:center; justify-content:center; gap:8px; flex:none; }
+button { font:inherit; font-weight:700; color:#fff; background:#34495e; border:1px solid #70869a; border-radius:10px; padding:10px 16px; min-height:44px; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+button:focus-visible { outline:3px solid #f1c40f; outline-offset:2px; }
+#thrust { flex:1; max-width:400px; background:#e74c3c; border-color:#ff8d80; touch-action:none; }
+#thrust.active { background:#b83a2e; }
+#pause:disabled { opacity:.45; cursor:default; }
+#help { margin:0; text-align:center; font-size:12px; color:#d1dbe3; flex:none; }
+@media (orientation:portrait) { #playArea { flex:0 0 auto; height:auto; min-height:0; } #app { justify-content:center; } #controls { margin-top:4px; } }
+@media (max-height:320px) and (orientation:landscape) { #app { gap:4px; padding-top:4px; padding-bottom:4px; } #help { display:none; } button { min-height:40px; padding:5px 12px; } }
 </style>
 </head>
 <body>
-<canvas id="game" width="800" height="400"></canvas>
+<main id="app">
+  <div id="playArea"><div id="stage" aria-label="드라이기 제트팩 게임 화면">
+    <canvas id="game" width="800" height="400" aria-label="드라이기 제트팩"></canvas>
+    <div id="overlay" role="status"><strong id="overlayTitle">드라이기 제트팩</strong><span id="overlayText">화면을 누르거나 스페이스바로 시작</span></div>
+  </div></div>
+  <div id="controls"><button type="button" id="thrust">게임 시작</button><button type="button" id="pause" disabled>일시정지</button></div>
+  <p id="help">누르고 있으면 상승 · 떼면 하강 · 번개 아이템으로 전력 충전</p>
+</main>
 <script>
+'use strict';
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-
-let player = { x: 100, y: 200, vy: 0, size: 24 };
+const stage = document.getElementById('stage');
+const playArea = document.getElementById('playArea');
+const app = document.getElementById('app');
+const thrust = document.getElementById('thrust');
+const pauseButton = document.getElementById('pause');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayText = document.getElementById('overlayText');
+let player = { x:100, y:200, vy:0, size:24 };
 let isBlowing = false;
-let battery = 100;
-let score = 0;
-let obstacles = [];
-let items = [];
-let particles = [];
-let gameOver = false;
-let frame = 0;
-
-function reset() {
-  player = { x: 100, y: 200, vy: 0, size: 24 };
-  battery = 100;
-  score = 0;
-  obstacles = [];
-  items = [];
-  particles = [];
-  gameOver = false;
-  frame = 0;
-  loop();
+let battery = 100, score = 0, frame = 0;
+let obstacles = [], items = [], particles = [];
+let state = 'ready';
+let activePointer = null, keyHeld = false;
+let raf = null, lastTime = null, accumulator = 0;
+const STEP = 1000/60;
+function fit() {
+  const portrait = window.matchMedia('(orientation: portrait)').matches;
+  // In portrait, the game keeps its original 2:1 proportions.
+  const availableHeight = portrait ? Math.max(0, app.clientHeight - 140) : playArea.clientHeight;
+  const w = Math.max(1, Math.floor(Math.min(playArea.clientWidth, availableHeight * 2, 808)));
+  stage.style.width = w + 'px'; stage.style.height = Math.max(1, Math.floor(w/2)) + 'px';
 }
-
+function syncUI() {
+  overlay.hidden = state === 'playing';
+  pauseButton.disabled = state === 'ready' || state === 'over';
+  pauseButton.textContent = state === 'paused' ? '계속하기' : '일시정지';
+  if (state === 'ready') { overlayTitle.textContent='드라이기 제트팩'; overlayText.textContent='화면을 누르거나 스페이스바로 시작'; thrust.textContent='게임 시작'; }
+  if (state === 'playing') { thrust.textContent='누르고 있으면 상승'; }
+  if (state === 'paused') { overlayTitle.textContent='일시정지'; overlayText.textContent='화면을 누르면 계속합니다'; thrust.textContent='계속하기'; }
+  if (state === 'over') { overlayTitle.textContent='GAME OVER'; overlayText.textContent='최종 점수: '+Math.floor(score/10)+' (화면을 눌러 재시작)'; thrust.textContent='다시 시작'; }
+}
+function syncInput() { isBlowing = state === 'playing' && (activePointer !== null || keyHeld); thrust.classList.toggle('active',isBlowing); }
+function clearInput() { activePointer=null; keyHeld=false; syncInput(); }
+function stopLoop() { if (raf !== null) cancelAnimationFrame(raf); raf=null; lastTime=null; accumulator=0; }
+function startLoop() { if (raf === null && state === 'playing') { lastTime=null; accumulator=0; raf=requestAnimationFrame(loop); } }
+function reset() {
+  stopLoop(); clearInput();
+  player={x:100,y:200,vy:0,size:24}; battery=100; score=0; frame=0;
+  obstacles=[]; items=[]; particles=[]; state='playing'; syncUI(); draw(); startLoop();
+}
+function endGame() { if (state !== 'playing') return; state='over'; clearInput(); stopLoop(); syncUI(); }
+function pauseGame() { if (state !== 'playing') return; state='paused'; clearInput(); stopLoop(); syncUI(); draw(); }
+function resumeGame() { if (state !== 'paused') return; state='playing'; syncUI(); syncInput(); startLoop(); }
+function activate() { if (state === 'ready' || state === 'over') reset(); else if (state === 'paused') resumeGame(); }
 function update() {
-  if (gameOver) return;
+  if (state !== 'playing') return;
   frame++;
   score++;
 
@@ -56,7 +108,7 @@ function update() {
 
   // 천장/바닥 충돌
   if (player.y < 15) { player.y = 15; player.vy = 0; }
-  if (player.y > canvas.height - 15) { gameOver = true; }
+  if (player.y > canvas.height - 15) { endGame(); }
 
   // 장애물 생성 (빗, 가위 등 붉은 블록)
   if (frame % 90 === 0) {
@@ -75,7 +127,7 @@ function update() {
     let o = obstacles[i];
     o.x -= 4.5;
     if (player.x + 12 > o.x && player.x - 12 < o.x + o.w && player.y + 12 > o.y && player.y - 12 < o.y + o.h) {
-      gameOver = true;
+      endGame();
     }
     if (o.x + o.w < 0) obstacles.splice(i, 1);
   }
@@ -149,32 +201,61 @@ function draw() {
   ctx.fillStyle = battery > 25 ? '#2ecc71' : '#e74c3c';
   ctx.fillRect(70, 45, 150 * (battery / 100), 18);
 
-  if (gameOver) {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 36px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
-    ctx.font = '20px sans-serif';
-    ctx.fillText(`최종 점수: ${Math.floor(score / 10)} (클릭하여 재시작)`, canvas.width / 2, canvas.height / 2 + 25);
-    ctx.textAlign = 'left';
+}
+
+function loop(now) {
+  raf=null;
+  if (state !== 'playing') return;
+  if (lastTime === null) lastTime=now;
+  accumulator += Math.min(100, Math.max(0,now-lastTime)); lastTime=now;
+  while (accumulator >= STEP && state === 'playing') { accumulator -= STEP; update(); }
+  draw();
+  if (state === 'playing') raf=requestAnimationFrame(loop);
+}
+function press(id) { if (activePointer !== null) return; activate(); activePointer=id; syncInput(); }
+function release(id) { if (activePointer === id) { activePointer=null; syncInput(); } }
+function bindSurface(el) {
+  el.addEventListener('contextmenu',e=>e.preventDefault());
+  if ('PointerEvent' in window) {
+    el.addEventListener('pointerdown',e=>{
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      e.preventDefault();
+      if (activePointer !== null) return;
+      press(e.pointerId);
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+    el.addEventListener('lostpointercapture',e=>release(e.pointerId));
+  } else {
+    el.addEventListener('touchstart',e=>{ e.preventDefault(); if (e.changedTouches.length) press(e.changedTouches[0].identifier); },{passive:false});
+    el.addEventListener('mousedown',e=>{ if(e.button===0){e.preventDefault();press('mouse');} });
   }
 }
-
-function loop() {
-  update();
-  draw();
-  if (!gameOver) requestAnimationFrame(loop);
+bindSurface(stage); bindSurface(thrust);
+if ('PointerEvent' in window) {
+  window.addEventListener('pointerup',e=>release(e.pointerId));
+  window.addEventListener('pointercancel',e=>release(e.pointerId));
+} else {
+  const touchEnd=e=>{ for(let i=0;i<e.changedTouches.length;i++) release(e.changedTouches[i].identifier); };
+  window.addEventListener('touchend',touchEnd); window.addEventListener('touchcancel',touchEnd);
+  window.addEventListener('mouseup',()=>release('mouse'));
 }
-
-// 조작 이벤트 (마우스 & 스페이스바)
-window.addEventListener('mousedown', () => { if (gameOver) reset(); else isBlowing = true; });
-window.addEventListener('mouseup', () => isBlowing = false);
-window.addEventListener('keydown', (e) => { if (e.code === 'Space') { if (gameOver) reset(); else isBlowing = true; } });
-window.addEventListener('keyup', (e) => { if (e.code === 'Space') isBlowing = false; });
-
-loop();
+// Keyboard access and the original spacebar control.
+window.addEventListener('keydown',e=>{
+  if (e.code==='Space' || e.key===' ') {
+    if (e.target===pauseButton) return;
+    e.preventDefault(); if(e.repeat || keyHeld) return;
+    activate(); keyHeld=true; syncInput();
+  } else if(e.key==='Escape') { if(state==='playing') pauseGame(); else if(state==='paused') resumeGame(); }
+});
+window.addEventListener('keyup',e=>{ if(e.code==='Space' || e.key===' ') { keyHeld=false; syncInput(); } });
+thrust.addEventListener('click',e=>{ if(e.detail===0 && state!=='playing') activate(); });
+pauseButton.addEventListener('click',()=>{ if(state==='playing') pauseGame(); else if(state==='paused') resumeGame(); });
+function suspend() { clearInput(); pauseGame(); }
+window.addEventListener('blur',suspend); window.addEventListener('pagehide',suspend);
+document.addEventListener('visibilitychange',()=>{ if(document.hidden) suspend(); });
+window.addEventListener('resize',fit); window.addEventListener('orientationchange',()=>setTimeout(fit,100));
+if(window.visualViewport) window.visualViewport.addEventListener('resize',fit);
+fit(); syncUI(); draw();
 </script>
 </body>
 </html>
