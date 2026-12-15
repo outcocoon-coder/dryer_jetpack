@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>드라이기 제트팩</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #2c3e50; display: flex; justify-content: center; align-items: center; height: 100vh; font-family: sans-serif; user-select: none; }
+  canvas { background: #ecf0f1; border: 4px solid #34495e; border-radius: 10px; box-shadow: 0 10px 20px rgba(0,0,0,0.3); }
+</style>
+</head>
+<body>
+<canvas id="game" width="800" height="400"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let player = { x: 100, y: 200, vy: 0, size: 24 };
+let isBlowing = false;
+let battery = 100;
+let score = 0;
+let obstacles = [];
+let items = [];
+let particles = [];
+let gameOver = false;
+let frame = 0;
+
+function reset() {
+  player = { x: 100, y: 200, vy: 0, size: 24 };
+  battery = 100;
+  score = 0;
+  obstacles = [];
+  items = [];
+  particles = [];
+  gameOver = false;
+  frame = 0;
+  loop();
+}
+
+function update() {
+  if (gameOver) return;
+  frame++;
+  score++;
+
+  // 중력 및 바람 추진력
+  if (isBlowing && battery > 0) {
+    player.vy -= 0.6;
+    battery -= 0.25;
+    // 바람 파티클 생성
+    particles.push({ x: player.x, y: player.y + 15, vx: (Math.random() - 0.5) * 2 - 2, vy: Math.random() * 4 + 3, alpha: 1 });
+  } else {
+    player.vy += 0.35; // 중력
+  }
+  
+  player.vy *= 0.95; // 공기 저항
+  player.y += player.vy;
+
+  // 천장/바닥 충돌
+  if (player.y < 15) { player.y = 15; player.vy = 0; }
+  if (player.y > canvas.height - 15) { gameOver = true; }
+
+  // 장애물 생성 (빗, 가위 등 붉은 블록)
+  if (frame % 90 === 0) {
+    let h = Math.random() * 140 + 60;
+    let y = Math.random() < 0.5 ? 0 : canvas.height - h;
+    obstacles.push({ x: canvas.width, y: y, w: 30, h: h });
+  }
+
+  // 콘센트(배터리) 아이템 생성
+  if (frame % 130 === 0) {
+    items.push({ x: canvas.width, y: Math.random() * (canvas.height - 80) + 40, r: 12 });
+  }
+
+  // 장애물 이동 및 충돌 체크
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    let o = obstacles[i];
+    o.x -= 4.5;
+    if (player.x + 12 > o.x && player.x - 12 < o.x + o.w && player.y + 12 > o.y && player.y - 12 < o.y + o.h) {
+      gameOver = true;
+    }
+    if (o.x + o.w < 0) obstacles.splice(i, 1);
+  }
+
+  // 아이템 이동 및 획득 체크
+  for (let i = items.length - 1; i >= 0; i--) {
+    let it = items[i];
+    it.x -= 4.5;
+    let dist = Math.hypot(player.x - it.x, player.y - it.y);
+    if (dist < 15 + it.r) {
+      battery = Math.min(100, battery + 30);
+      items.splice(i, 1);
+    } else if (it.x < 0) {
+      items.splice(i, 1);
+    }
+  }
+
+  // 파티클 업데이트
+  for (let i = particles.length - 1; i >= 0; i--) {
+    let p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.alpha -= 0.04;
+    if (p.alpha <= 0) particles.splice(i, 1);
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // 바람 파티클 그리기
+  particles.forEach(p => {
+    ctx.fillStyle = `rgba(52, 152, 219, ${p.alpha})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // 플레이어 (헤어드라이기 모양)
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.fillStyle = '#e74c3c'; // 드라이기 본체
+  ctx.fillRect(-15, -10, 30, 16);
+  ctx.fillStyle = '#34495e'; // 손잡이 및 노즐
+  ctx.fillRect(-5, 6, 10, 14);
+  ctx.fillRect(15, -8, 6, 12);
+  ctx.restore();
+
+  // 장애물 그리기
+  ctx.fillStyle = '#2c3e50';
+  obstacles.forEach(o => ctx.fillRect(o.x, o.y, o.w, o.h));
+
+  // 배터리 아이템 그리기
+  items.forEach(it => {
+    ctx.fillStyle = '#f1c40f';
+    ctx.beginPath();
+    ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#000';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('⚡', it.x - 6, it.y + 4);
+  });
+
+  // UI (점수 및 배터리 게이지)
+  ctx.fillStyle = '#2c3e50';
+  ctx.font = 'bold 18px sans-serif';
+  ctx.fillText(`점수: ${Math.floor(score / 10)}`, 20, 30);
+  
+  ctx.fillText('전력:', 20, 60);
+  ctx.strokeRect(70, 45, 150, 18);
+  ctx.fillStyle = battery > 25 ? '#2ecc71' : '#e74c3c';
+  ctx.fillRect(70, 45, 150 * (battery / 100), 18);
+
+  if (gameOver) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 36px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
+    ctx.font = '20px sans-serif';
+    ctx.fillText(`최종 점수: ${Math.floor(score / 10)} (클릭하여 재시작)`, canvas.width / 2, canvas.height / 2 + 25);
+    ctx.textAlign = 'left';
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  if (!gameOver) requestAnimationFrame(loop);
+}
+
+// 조작 이벤트 (마우스 & 스페이스바)
+window.addEventListener('mousedown', () => { if (gameOver) reset(); else isBlowing = true; });
+window.addEventListener('mouseup', () => isBlowing = false);
+window.addEventListener('keydown', (e) => { if (e.code === 'Space') { if (gameOver) reset(); else isBlowing = true; } });
+window.addEventListener('keyup', (e) => { if (e.code === 'Space') isBlowing = false; });
+
+loop();
+</script>
+</body>
+</html>
